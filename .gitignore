@@ -49,5 +49,15 @@ env/
 .DS_Store
 Thumbs.db
 
+# Test Coverage
+.coverage
+.pytest_cache/
+htmlcov/
+.tox/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
 # Project specific
 database/
+desktop.ini

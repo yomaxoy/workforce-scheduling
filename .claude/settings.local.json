@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git add -A)",
+      "Bash(git commit -m \"$(cat <<''EOF''\nAdd workforce scheduling application features\n\n- Add comprehensive test suite with pytest configuration\n- Add configuration management system\n- Update .gitignore for Python project\n- Enhance logging functionality\n- Improve scheduling service\n- Add project documentation in README\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nEOF\n)\")"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

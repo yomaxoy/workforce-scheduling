@@ -1,60 +1,103 @@
 import optapy
 from datetime import datetime
 from typing import Dict, Optional, Tuple
+import logging
 
 from testgen import generate_test_case as testgen_generate_test_case
 from core import Task, Schedule, define_constraints, HardSoftScore
+from config.constants import (
+    SOLVER_TIME_LIMIT_SIMPLE,
+    SOLVER_TIME_LIMIT_MEDIUM,
+    SOLVER_TIME_LIMIT_COMPLEX,
+    SOLVER_TIME_LIMIT_VERY_COMPLEX
+)
+from logger import setup_logger, log_performance
+import time
 
 class SchedulerService:
     """Service-Klasse für Scheduling-Operationen"""
-    
+
+    def __init__(self):
+        """Initialisiert den Scheduler-Service"""
+        self.logger = setup_logger("SchedulerService")
+
+        # Solver-Zeitlimits aus Konstanten (können überschrieben werden)
+        self.time_limits = {
+            'simple': SOLVER_TIME_LIMIT_SIMPLE,
+            'medium': SOLVER_TIME_LIMIT_MEDIUM,
+            'complex': SOLVER_TIME_LIMIT_COMPLEX,
+            'very_complex': SOLVER_TIME_LIMIT_VERY_COMPLEX
+        }
+
     def generate_test_case(self, complexity):
         """
         Generiert einen Testfall mit der angegebenen Komplexität
-        
+
         Args:
             complexity: Komplexitätsstufe ("simple", "medium", "complex", "very_complex")
-            
+
         Returns:
             Schedule: Ein generiertes Schedule-Objekt
         """
+        self.logger.info(f"Generiere Testfall mit Komplexität: {complexity}")
         # Testfall generieren über das testgen-Modul
         return testgen_generate_test_case(complexity)
     
-    def run_scheduler(self, schedule, complexity):
+    def run_scheduler(self, schedule, complexity, custom_time_limit: Optional[int] = None):
         """
         Führt den OptaPy-Scheduler aus
-        
+
         Args:
             schedule: Das Schedule-Objekt mit den zu optimierenden Daten
             complexity: Komplexitätsstufe für Zeitlimitbestimmung
-            
+            custom_time_limit: Optionales benutzerdefiniertes Zeitlimit in Sekunden
+
         Returns:
             Schedule: Das optimierte Schedule-Objekt
         """
+        # Zeitlimit bestimmen
+        if custom_time_limit:
+            time_limit = custom_time_limit
+            self.logger.info(f"Verwende benutzerdefiniertes Zeitlimit: {time_limit}s")
+        else:
+            time_limit = self.time_limits.get(complexity, SOLVER_TIME_LIMIT_MEDIUM)
+            self.logger.info(f"Verwende Zeitlimit für '{complexity}': {time_limit}s")
+
         # Solver-Konfiguration
         solver_config = optapy.config.solver.SolverConfig()
         solver_config.withEntityClasses(Task)
         solver_config.withSolutionClass(Schedule)
         solver_config.withConstraintProviderClass(define_constraints)
-        
-        # Zeitlimit setzen (je nach Komplexität)
-        time_limit = 5  # Standard: 10 Sekunden
-        if complexity == "complex":
-            time_limit = 5
-        elif complexity == "very_complex":
-            time_limit = 10
-            
+
         solver_config.withTerminationConfig(
             optapy.config.solver.termination.TerminationConfig()
             .withSecondsSpentLimit(time_limit)
         )
-        
+
         # Solver erstellen und Problem lösen
         solver_factory = optapy.solver_factory_create(solver_config)
         solver = solver_factory.buildSolver()
-        
-        return solver.solve(schedule)
+
+        # Performance-Messung
+        start_time = time.time()
+        self.logger.info("Solver startet...")
+
+        solution = solver.solve(schedule)
+
+        # Performance loggen
+        duration = time.time() - start_time
+        log_performance(
+            self.logger,
+            f"Solver ({complexity})",
+            duration,
+            {
+                "time_limit": time_limit,
+                "tasks": len(schedule.tasks),
+                "employees": len(schedule.employees)
+            }
+        )
+
+        return solution
     
     def run_scheduler_with_feedback(self, schedule, complexity, apply_feedback=True):
         """

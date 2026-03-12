@@ -12,6 +12,16 @@ from ui.stats_builder import StatsBuilder
 from dialogs.custom_schedule_dialog import CustomScheduleDialog
 from constraint_ui_integration import integrate_constraint_analyzer
 from skill_management_integration import add_skill_management_to_app
+from config.constants import (
+    MAIN_WINDOW_WIDTH,
+    MAIN_WINDOW_HEIGHT,
+    MAIN_WINDOW_TITLE,
+    TASK_COLORS,
+    DEFAULT_SKILL_CATEGORIES,
+    STATUS_READY
+)
+from logger import setup_logger, get_error_tracker, log_error, log_performance
+import time
 
 # Import der Feedback-Komponenten
 from dialogs.feedback_dialog import FeedbackDialog, EmployeeSelectionDialog
@@ -21,37 +31,42 @@ class SchedulingApp:
     
     def __init__(self, root):
         self.root = root
-        self.root.title("Mitarbeiter-Einsatzplanung")
-        self.root.geometry("1200x700")
-        
+        self.root.title(MAIN_WINDOW_TITLE)
+        self.root.geometry(f"{MAIN_WINDOW_WIDTH}x{MAIN_WINDOW_HEIGHT}")
+
+        # Logger und Error-Tracker
+        self.logger = setup_logger("SchedulingApp")
+        self.error_tracker = get_error_tracker()
+        self.logger.info("Scheduling Application wird initialisiert...")
+
         # Initialisiere Schedule und Solution
         self.schedule = None
         self.solution = None
-        
+
         # Initialisiere DatabaseManager
-        self.db_manager = DatabaseManager()
-        
+        try:
+            self.db_manager = DatabaseManager()
+            self.logger.info("DatabaseManager erfolgreich initialisiert")
+        except Exception as e:
+            self.error_tracker.track_error("DATABASE", e, "DatabaseManager-Initialisierung")
+            raise
+
         # Hilfsservices erstellen
         self.db_service = DatabaseService(self.db_manager)
         self.scheduler_service = SchedulerService()
         self.calendar_builder = CalendarBuilder()
         self.stats_builder = StatsBuilder()
-        
-        # Verfügbare Fähigkeiten definieren
-        self.available_skills = {
-            'frontend': ['javascript', 'html', 'css', 'react', 'angular', 'vue'],
-            'backend': ['python', 'java', 'nodejs', 'spring', 'django'],
-            'database': ['sql', 'mongodb', 'postgresql'],
-            'devops': ['docker', 'kubernetes', 'aws']
-        }
-        
+
+        # Verfügbare Fähigkeiten definieren (aus Konstanten)
+        self.available_skills = DEFAULT_SKILL_CATEGORIES.copy()
+
         # Skills-Management-Funktionalität hinzufügen - vor der Toolbar
         add_skill_management_to_app(self)
-        
+
         # Toolbar erstellen mit allen Callback-Methoden inklusive Skill-Management
         self.toolbar = Toolbar(
-            root, 
-            on_generate_test=self.generate_test_case, 
+            root,
+            on_generate_test=self.generate_test_case,
             on_run_scheduler=self.run_scheduler,
             on_generate_fixed_test=getattr(self, 'generate_custom_test_case', None),
             on_save_schedule=self.save_schedule,
@@ -61,18 +76,11 @@ class SchedulingApp:
             on_manage_skills=self.manage_skills  # Neuer Parameter für Skill-Management
         )
 
-
-
         # Hauptansicht erstellen
         self.main_view = MainView(root, self)
-        
-        # Farben für die Kalender-Einträge (je nach Aufgabendauer)
-        self.task_colors = {
-            1: "#AED6F1",  # Hellblau
-            2: "#D5F5E3",  # Hellgrün
-            3: "#FAD7A0",  # Hellorange
-            4: "#D7BDE2"   # Helllila
-        }
+
+        # Farben für die Kalender-Einträge (je nach Aufgabendauer) - aus Konstanten
+        self.task_colors = TASK_COLORS.copy()
         
         # Features integrieren, die vorher in main.py waren
         self._setup_custom_schedule()
@@ -85,22 +93,18 @@ class SchedulingApp:
         """Richtet die Funktion zum Erstellen eines benutzerdefinierten Zeitplans ein"""
         # Button für benutzerdefinierten Zeitplan zur Toolbar hinzufügen
         ttk.Button(
-            self.toolbar.button_frame, 
-            text="Benutzerdefinierter Zeitplan", 
+            self.toolbar.button_frame,
+            text="Benutzerdefinierter Zeitplan",
             command=self.create_custom_schedule
         ).pack(side='left', padx=5)
 
     def _setup_constraint_analyzer(self):
         """Richtet den Constraint-Analyzer ein"""
         integrate_constraint_analyzer(self)
-    
+
     def _setup_skill_management(self):
         """Richtet das Skill-Management ein"""
         add_skill_management_to_app(self)
-    
-    def _setup_constraint_analyzer(self):
-        """Richtet den Constraint-Analyzer ein"""
-        integrate_constraint_analyzer(self)
     
     def create_custom_schedule(self):
         """Öffnet den Dialog zum Erstellen eines benutzerdefinierten Zeitplans"""
@@ -166,33 +170,55 @@ class SchedulingApp:
         if not self.schedule:
             messagebox.showwarning("Hinweis", "Kein Zeitplan vorhanden. Bitte zuerst einen Testfall generieren.")
             return
+
         core.set_current_schedule(self.schedule)
+
         # Status aktualisieren
         self.toolbar.status_var.set("Berechne Einsatzplan...")
         self.root.update()
-        
+
         try:
+            # Performance-Messung starten
+            start_time = time.time()
+
             # Solver ausführen über Service
             complexity = self.toolbar.complexity_var.get()
+            self.logger.info(f"Starte Solver mit Komplexität: {complexity}")
             self.solution = self.scheduler_service.run_scheduler(self.schedule, complexity)
-            
+
+            # Performance loggen
+            duration = time.time() - start_time
+            log_performance(
+                self.logger,
+                "Solver-Run",
+                duration,
+                {
+                    "complexity": complexity,
+                    "tasks": len(self.schedule.tasks),
+                    "employees": len(self.schedule.employees),
+                    "score": str(self.solution.get_score())
+                }
+            )
+
             # Iteration auf 1 setzen (für späteres Feedback)
             self.solution.iteration = 1
-            
+
             # Status aktualisieren
             self.toolbar.status_var.set(f"Einsatzplan erstellt! Score: {self.solution.get_score()}")
-            
+            self.logger.info(f"Solver erfolgreich abgeschlossen. Score: {self.solution.get_score()}")
+
             # UI aktualisieren
             self.update_calendar_view()
             self.update_task_list()
             self.update_stats_view()
-            
+
         except Exception as e:
+            # Error-Tracking
+            self.error_tracker.track_error("SOLVER", e, "Scheduler-Ausführung")
+
             # Fehlermeldung
             messagebox.showerror("Scheduler-Fehler", f"Fehler bei der Berechnung:\n{str(e)}")
             self.toolbar.status_var.set("Fehler bei der Berechnung")
-            # Für Debugging:
-            traceback.print_exc()
     
     def update_task_list(self):
         """Aktualisiert die Aufgabenliste in der Detail-Ansicht mit der berechneten Lösung"""
